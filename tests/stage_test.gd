@@ -832,5 +832,55 @@ func _run() -> void:
 	main._begin_stage(0)
 	_check(main._water_thresholds.size() == tuning.water_per_stage, "water bottles are scheduled per stage")
 
+	print("[render buffers]")
+	main.enemies.clear()
+	for i in 100:
+		main.enemies.spawn(EnemyTypes.JELLY, 0.0, -20.0)
+	main.enemies.spawn(EnemyTypes.PIZZA, 1.0, -20.0)
+	main.enemies.render(0.0)
+	var jelly_mm: MultiMesh = main.enemies._multimeshes[EnemyTypes.JELLY]
+	_check(jelly_mm.visible_instance_count == 100 and jelly_mm.instance_count >= 100 \
+			and jelly_mm.instance_count < EnemySwarm.CAPACITY, "the jelly buffer grows only as far as needed")
+	_check(main.enemies._multimeshes[EnemyTypes.PIZZA].visible_instance_count == 1, "each type draws only its own enemies")
+	main.enemies.clear()
+	_check(jelly_mm.instance_count == EnemySwarm.MIN_INSTANCES, "buffers shrink back when the field is cleared")
+
+	print("[healthy food takes bullet damage]")
+	main._begin_stage(0)
+	main._spawn_crate(SupplyCrate.SALAD, 0.0, -10.0)
+	var salad: SupplyCrate = main._crates[0]
+	var full_hits: int = salad.hits_left
+	_check(not salad.hit(1.0) and salad.hits_left == full_hits - 1, "a 1-damage bullet takes one hit off")
+	salad.hit(2.0)
+	_check(salad.hits_left == full_hits - 3, "a 2-damage carrot missile takes two")
+	salad.hit(0.5)
+	_check(salad.hits_left == full_hits - 3, "partial damage still shows the hits left rounded up")
+	_check(salad.hit(99.0), "enough damage breaks it")
+	main._reset_crates()
+
+	print("[pause]")
+	main._begin_stage(0)
+	main._break_timer = 0.0
+	await process_frame
+	main.enemies.clear()
+	main.enemies.spawn(EnemyTypes.JELLY, 0.0, -20.0)
+	main._toggle_user_pause()
+	var paused_z: float = main.enemies.zs[0]
+	for i in 5:
+		await process_frame
+	_check(main._user_paused and is_equal_approx(main.enemies.zs[0], paused_z), "the pause button stops the game")
+	main._update_hud()
+	_check((main.center_label as Label).text == "PAUSED", "the screen says PAUSED")
+	main._toggle_user_pause()
+	await process_frame
+	await process_frame
+	_check(not main._user_paused and main.enemies.zs[0] > paused_z, "pressing it again resumes")
+	main._toggle_user_pause()
+	main._begin_stage(0)
+	_check(not main._user_paused, "a new stage starts unpaused")
+	main._damage_line(999, 0.0, 0.0)
+	main._toggle_user_pause()
+	_check(not main._user_paused, "the game over screen is not paused")
+
 	print("RESULT: %s (%d failures)" % ["PASS" if _failures == 0 else "FAIL", _failures])
 	quit(1 if _failures > 0 else 0)

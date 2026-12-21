@@ -11,6 +11,8 @@ enum { FORK, LASER, CARROT }
 const CAPACITY := 2000
 ## 3D 변환 12 + 색상 4
 const STRIDE := 16
+## MultiMesh의 처음 칸 수. 모자라면 두 배씩 늘려, 매 프레임 넘기는 버퍼가 실제 탄 수에 맞게 작게 유지된다
+const MIN_INSTANCES := 128
 ## 궤적 최대 길이 (m)
 const TRAIL_LENGTH := 2.2
 ## 궤적 시작 굵기 (반지름, m)
@@ -42,6 +44,8 @@ var _mm: MultiMesh
 var _buffer := PackedFloat32Array()
 var _trail_mm: MultiMesh
 var _trail_buffer := PackedFloat32Array()
+## 두 MultiMesh의 지금 칸 수
+var _instances := MIN_INSTANCES
 
 
 func _ready() -> void:
@@ -57,8 +61,8 @@ func _ready() -> void:
 	last_hit.resize(CAPACITY)
 	traveled.resize(CAPACITY)
 	targets.resize(CAPACITY)
-	_buffer.resize(CAPACITY * STRIDE)
-	_trail_buffer.resize(CAPACITY * STRIDE)
+	_buffer.resize(_instances * STRIDE)
+	_trail_buffer.resize(_instances * STRIDE)
 
 	var mat := StandardMaterial3D.new()
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
@@ -91,7 +95,7 @@ func _make_multimesh(mesh: Mesh, node_name: String) -> MultiMesh:
 	mm.transform_format = MultiMesh.TRANSFORM_3D
 	mm.use_colors = true
 	mm.mesh = mesh
-	mm.instance_count = CAPACITY
+	mm.instance_count = _instances
 	mm.visible_instance_count = 0
 	var mmi := MultiMeshInstance3D.new()
 	mmi.name = node_name
@@ -215,7 +219,22 @@ func _write_trail(buf: PackedFloat32Array, o: int, b: int) -> void:
 	buf[o + 15] = c.a
 
 
+## 탄 n개를 그릴 수 있게 두 MultiMesh의 칸과 버퍼를 두 배씩 늘린다 (MultiMesh.buffer는 칸 수 x STRIDE와 크기가 같아야 한다)
+func _ensure_instances(n: int) -> void:
+	if n <= _instances:
+		return
+	while _instances < n:
+		_instances *= 2
+	_instances = mini(_instances, CAPACITY)
+	for mm in [_mm, _trail_mm]:
+		mm.visible_instance_count = 0
+		mm.instance_count = _instances
+	_buffer.resize(_instances * STRIDE)
+	_trail_buffer.resize(_instances * STRIDE)
+
+
 func render() -> void:
+	_ensure_instances(count)
 	for b in count:
 		_write_bullet(_buffer, b * STRIDE, b)
 		_write_trail(_trail_buffer, b * STRIDE, b)

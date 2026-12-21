@@ -16,7 +16,8 @@ const COUNT := 4
 const NAMES := ["SALAD", "BROCCOLI", "MELON", "CARROT"]
 ## 머리 위에 함께 보여 주는 내용물
 const DROPS := ["WEAPON", "+KNIFE", "BOMB", "+HOMING"]
-## 기본 값(GameTuning.crate_hits, crate_speed)에 곱하는 배율
+## 기본 값(GameTuning.crate_hits, crate_speed)에 곱하는 배율. crate_hits는 피해 1인 탄의 발 수이고,
+## 실제로는 맞은 탄의 피해만큼 깎인다 (레이저의 레벨당 피해 증가, 당근 미사일 피해 2가 반영된다)
 const HITS_MULT := [1.0, 0.6, 0.6, 0.4]
 const SPEED_MULT := [1.0, 1.0, 1.4, 1.0]
 ## 좌우로 흔들리는 속도 (m/s)
@@ -29,7 +30,12 @@ const FLASH_TIME := 0.06
 
 var id := 0
 var kind := SALAD
-var hits_left := 12
+## 남은 내구도 (피해 1인 탄 기준 발 수). 탄의 피해만큼 깎인다
+var durability := 12.0
+## 남은 발 수 (머리 위 표시, 테스트용). 피해 1인 탄 기준이라 소수점은 올린다
+var hits_left: int:
+	get:
+		return ceili(durability - 0.0001)
 var half_width := 0.6
 var half_depth := 0.45
 
@@ -42,7 +48,7 @@ var _label: Label3D
 
 func setup(crate_kind: int, hits: int, crate_id: int) -> void:
 	kind = crate_kind
-	hits_left = maxi(1, roundi(float(hits) * HITS_MULT[kind]))
+	durability = float(maxi(1, roundi(float(hits) * HITS_MULT[kind])))
 	id = crate_id
 
 
@@ -122,12 +128,12 @@ func advance(delta: float, speed: float, half: float) -> void:
 	position.x = clampf(position.x + cos(_time * 2.0) * SWAY[kind] * delta, -half, half)
 
 
-## 한 발 맞힌다. 부서졌으면 true
-func hit() -> bool:
-	hits_left -= 1
+## 피해 amount인 탄 한 발에 맞는다. 부서졌으면 true
+func hit(amount := 1.0) -> bool:
+	durability -= amount
 	_flash = FLASH_TIME
 	_update_label()
-	return hits_left <= 0
+	return durability <= 0.0001
 
 
 func _process(delta: float) -> void:
