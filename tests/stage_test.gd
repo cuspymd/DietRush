@@ -63,6 +63,10 @@ func _run() -> void:
 		for kn: String in StageTable.get_stage(i).mix:
 			if not EnemyTypes.BY_NAME.has(kn):
 				names_ok = false
+		for ts in [false, true]:
+			for kn: String in StageTable.horde_group(StageTable.get_stage(i), ts):
+				if not EnemyTypes.BY_NAME.has(kn):
+					names_ok = false
 		if pats == prev_patterns:
 			all_differ = false
 		prev_patterns = pats
@@ -186,6 +190,41 @@ func _run() -> void:
 	_check(extra[4][0] > extra[3][0] * 1.8 and extra[4][1] > extra[3][1] and extra[4][2] > extra[3][2], "wave 5 is a tsunami %s" % str(extra[4]))
 	main.enemies.clear()
 	main._hotdog_queue = 0
+
+	print("[stage hordes]")
+	# 스테이지마다 떼와 쓰나미가 그 스테이지의 대표 적으로 채워지고, 덤의 양(웨이브 몫)은 구성과 상관없이 같다
+	var themed_ok := true
+	var amount_ok := true
+	var themes := {2: EnemyTypes.DONUT, 3: EnemyTypes.FRIES, 5: EnemyTypes.POPCORN, 1: EnemyTypes.PIZZA}
+	for si in StageTable.COUNT:
+		main._begin_stage(si)
+		main.wave_index = main._wave_count() - 1
+		main.enemies.clear()
+		main._horde_debt = 0.0
+		main._hotdog_queue = 0
+		for i in 10:
+			main._update_horde(10)
+		var group := StageTable.horde_group(main._stage, true)
+		var cost := StageTable.group_quota(group)
+		var stage_mult := lerpf(1.0, tuning.horde_last_stage_mult, float(si) / float(StageTable.COUNT - 1))
+		var owed := 100.0 * stage_mult * tuning.tsunami_ratio
+		var made: int = main._hotdog_queue
+		var seen := {}
+		for e in main.enemies.count:
+			var t: int = main.enemies.types[e]
+			made += int(EnemyTypes.QUOTA[t])
+			seen[t] = true
+		if float(made) > owed or float(made) <= owed - float(cost):
+			amount_ok = false
+			print("       stage %d tsunami made %d of %.0f (group %d)" % [si + 1, made, owed, cost])
+		if themes.has(si) and not seen.has(themes[si]):
+			themed_ok = false
+			print("       stage %d tsunami lacks its main enemy" % (si + 1))
+	_check(themed_ok, "tsunamis carry each stage's main enemy (pizza, donut, fries, popcorn)")
+	_check(amount_ok, "tsunami amount follows the wave quota whatever the group")
+	main.enemies.clear()
+	main._hotdog_queue = 0
+	main._begin_stage(0)
 
 	print("[hot dog pace]")
 	main._begin_stage(0)
