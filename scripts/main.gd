@@ -551,11 +551,6 @@ func _spawn_pattern(pattern: String) -> int:
 	return n
 
 
-## 덤으로 오는 떼의 구성: 젤리, 피자, 핫도그 수. 피자는 떼 한가운데에 두어, 터지면 주위를 함께 쓸어버린다
-const HORDE := [10, 1, 1]
-const TSUNAMI := [18, 3, 2]
-
-
 func _is_tsunami(wave: int) -> bool:
 	return wave >= tuning.horde_wave and tuning.tsunami_ratio > 0.0
 
@@ -563,13 +558,14 @@ func _is_tsunami(wave: int) -> bool:
 ## 뒤 웨이브(horde_wave부터)에는 적 n마리가 나올 때마다 정해진 비율만큼 적을 덤으로 낸다.
 ## 조금씩 흘리지 않고 모아서 빽빽한 떼로 내보내, 세진 무기로 한꺼번에 쓸어버리게 한다.
 ## 그다음 웨이브부터는 필드를 뒤덮는 쓰나미가 된다. 웨이브의 적 수와 길이는 그대로다.
+## 한 무리의 구성은 스테이지 표의 horde, tsunami를 따른다 (스테이지의 대표 적으로 절정을 만든다).
+## 덤의 양은 웨이브 몫의 비율이라 구성과 상관없이 같다. 무리가 작으면 더 자주 나온다.
 func _update_horde(n: int) -> void:
 	if wave_index < tuning.horde_wave - 1:
 		return
 	var tsunami := _is_tsunami(wave_index)
-	var group: Array = TSUNAMI if tsunami else HORDE
-	# 피자는 웨이브 몫과 같이 3마리분으로 센다
-	var cost := float(group[0] + group[1] * 3 + group[2])
+	var group := StageTable.horde_group(_stage, tsunami)
+	var cost := float(maxi(StageTable.group_quota(group), 1))
 	var stage_mult := lerpf(1.0, tuning.horde_last_stage_mult, float(stage_index) / float(StageTable.COUNT - 1))
 	_horde_debt += float(n) * stage_mult * (tuning.tsunami_ratio if tsunami else tuning.horde_ratio)
 	while _horde_debt >= cost:
@@ -577,19 +573,27 @@ func _update_horde(n: int) -> void:
 		_spawn_horde(group, 3.8 if tsunami else 1.4, 4.0 if tsunami else 2.5)
 
 
-## 좌우 ±spread, 앞뒤 depth 안에 젤리와 피자를 흩뿌리고 핫도그는 시차를 두고 뒤따르게 한다
-func _spawn_horde(group: Array, spread: float, depth: float) -> void:
+## 좌우 ±spread, 앞뒤 depth 안에 무리를 흩뿌린다.
+## 큰 적(피자, 팝콘 통)은 서로 떨어뜨려 벽이 되지 않게 떼 사이사이에 두고, 핫도그는 시차를 두고 뒤따르게 한다.
+func _spawn_horde(group: Dictionary, spread: float, depth: float) -> void:
 	var limit := tuning.field_width * 0.5 - 0.4
 	var cx := _rng.randf_range(spread - limit, limit - spread)
-	for i: int in group[0]:
-		enemies.spawn(EnemyTypes.JELLY, cx + _rng.randf_range(-spread, spread),
-				tuning.spawn_z - _rng.randf_range(0.0, depth), tuning.enemy_hp_mult)
-	for i: int in group[1]:
-		# 피자끼리는 떨어뜨려 벽이 되지 않게 한다
-		var slot := spread * 2.0 / float(group[1])
-		var x := cx - spread + slot * (float(i) + _rng.randf_range(0.3, 0.7))
-		enemies.spawn(EnemyTypes.PIZZA, x, tuning.spawn_z - depth * _rng.randf_range(0.2, 0.6), tuning.enemy_hp_mult)
-	_hotdog_queue += int(group[2])
+	var hpm := tuning.enemy_hp_mult
+	for kind: String in group:
+		var t: int = EnemyTypes.BY_NAME[kind]
+		var cnt := int(group[kind])
+		if t == EnemyTypes.HOTDOG:
+			_hotdog_queue += cnt
+			continue
+		var big: bool = int(EnemyTypes.QUOTA[t]) >= 3
+		for i in cnt:
+			if big:
+				var slot := spread * 2.0 / float(cnt)
+				var x := cx - spread + slot * (float(i) + _rng.randf_range(0.3, 0.7))
+				enemies.spawn(t, x, tuning.spawn_z - depth * _rng.randf_range(0.2, 0.6), hpm)
+			else:
+				enemies.spawn(t, clampf(cx + _rng.randf_range(-spread, spread), -limit, limit),
+						tuning.spawn_z - _rng.randf_range(0.0, depth), hpm)
 
 
 ## 핫도그(돌격형): 웨이브 스폰 중 일정 간격으로 따로 나온다. 한 무리라도 동시에 나오지 않고
