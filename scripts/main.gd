@@ -29,6 +29,9 @@ extends Node3D
 enum State { PLAYING, WAVE_BREAK, STAGE_CLEAR, GAME_OVER, VICTORY }
 
 const GRID_CELL := 1.0
+## 한 프레임에 진행하는 게임 시간의 상한(초). 프레임이 튀어도 적과 탄이 한 번에 크게 건너뛰지 않게 한다.
+## 이보다 느린 프레임에서는 게임이 조금 느리게 흐른다
+const MAX_STEP := 0.05
 
 @export var tuning: GameTuning
 
@@ -140,6 +143,9 @@ var _items_taken := 0
 var _debug_panel: DebugPanel
 var _tune_button: Button
 var _debug_paused := false
+## 플레이어가 건 일시정지 (II 버튼, P, Esc). 창이 포커스를 잃거나 앱이 백그라운드로 가도 걸린다
+var _user_paused := false
+var _pause_button: Button
 var _debug_open_at_start := false
 var _debug_group_at_start := ""
 var _stage_arg := 0
@@ -198,16 +204,18 @@ func _ready() -> void:
 	_start_game()
 
 
-func _process(delta: float) -> void:
-	_elapsed += delta
+func _process(frame_delta: float) -> void:
+	_elapsed += frame_delta
 	_sfx.volume = tuning.sfx_volume
-	_update_dev(delta)
+	_update_dev(frame_delta)
+	# 게임 진행에는 상한을 둔 시간을 쓴다 (MAX_STEP)
+	var delta := minf(frame_delta, MAX_STEP)
 	_update_shake(delta)
 
 	if state == State.GAME_OVER or state == State.VICTORY:
 		if Input.is_action_just_pressed("restart"):
 			_restart_after_end()
-	elif _debug_paused:
+	elif _is_paused():
 		pass
 	else:
 		player.autopilot_target = _autopilot_target()
@@ -242,11 +250,42 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if state != State.GAME_OVER and state != State.VICTORY:
-		return
 	var mb := event as InputEventMouseButton
-	if mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+	var clicked := mb != null and mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT
+	if not clicked:
+		return
+	if state == State.GAME_OVER or state == State.VICTORY:
 		_restart_after_end()
+	elif _user_paused:
+		# 일시정지 중에는 화면 아무 곳이나 누르면 이어 한다 (자동으로 멈춘 뒤 버튼을 찾지 않아도 되게)
+		_set_user_paused(false)
+
+
+## 창이 포커스를 잃거나 앱이 백그라운드로 가면 저절로 멈춘다. 돌아와도 플레이어가 이어 하기 전까지는 멈춰 있다
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_APPLICATION_PAUSED:
+		if _can_auto_pause():
+			_set_user_paused(true)
+
+
+## 화면 없이 돌리는 테스트와 자동 조종 측정은 포커스와 상관없이 계속 돈다
+func _can_auto_pause() -> bool:
+	return is_node_ready() and DisplayServer.get_name() != "headless" and not player.autopilot
+
+
+func _is_paused() -> bool:
+	return _debug_paused or _user_paused
+
+
+## 끝난 화면(게임 오버, 전체 클리어)에서는 멈출 것이 없으므로 걸지 않는다
+func _set_user_paused(on: bool) -> void:
+	if on and (state == State.GAME_OVER or state == State.VICTORY):
+		return
+	_user_paused = on
+
+
+func _toggle_user_pause() -> void:
+	_set_user_paused(not _user_paused)
 
 
 # --- 게임 흐름 ---------------------------------------------------------------
@@ -275,6 +314,7 @@ func _retry_stage() -> void:
 func _begin_stage(index: int) -> void:
 	stage_index = clampi(index, 0, StageTable.COUNT - 1)
 	_stage = StageTable.get_stage(stage_index)
+	_user_paused = false
 	weapon = clampi(_weapon_arg, 0, Weapons.COUNT - 1) if _weapon_arg >= 0 else Weapons.SPREAD
 	weapon_level = clampi(_level_arg, 1, Weapons.MAX_LEVEL) if _level_arg > 0 else 1
 	knife_level = clampi(_knife_arg, 0, Weapons.KNIFE_MAX)
@@ -1069,7 +1109,7 @@ const BOMB_WAVE_SPEED := 60.0
 
 ## 폭탄을 하나 써서 필드의 적과 부스러기를 쓸어버린다. 적이 없을 때는 낭비하지 않게 쓰이지 않는다.
 func _use_bomb() -> void:
-	if bombs <= 0 or _bomb_wave.active or enemies.count == 0 or _debug_paused \
+	if bombs <= 0 or _bomb_wave.active or enemies.count == 0 or _is_paused() \
 			or (state != State.PLAYING and state != State.WAVE_BREAK):
 		return
 	bombs -= 1
@@ -1238,6 +1278,20 @@ func _build_hud() -> void:
 	_bomb_button.offset_bottom = -12.0
 	_bomb_button.pressed.connect(_use_bomb)
 	$HUD.add_child(_bomb_button)
+	# 일시정지 버튼. 오른쪽 위 TUNE 버튼 왼쪽에 두고, 튜닝 패널이 열리면 패널의 Pause를 쓰므로 숨긴다
+	_pause_button = Button.new()
+	_pause_button.name = "PauseButton"
+	_pause_button.text = "II"
+	_pause_button.focus_mode = Control.FOCUS_NONE
+	_pause_button.add_theme_font_size_override("font_size", 24)
+	_pause_button.anchor_left = 1.0
+	_pause_button.anchor_right = 1.0
+	_pause_button.offset_left = -188.0
+	_pause_button.offset_right = -104.0
+	_pause_button.offset_top = 12.0
+	_pause_button.offset_bottom = 56.0
+	_pause_button.pressed.connect(_toggle_user_pause)
+	$HUD.add_child(_pause_button)
 
 
 # --- 디버그 튜닝 패널 ---------------------------------------------------------
@@ -1274,6 +1328,7 @@ func _build_debug_panel() -> void:
 	_tune_button.pressed.connect(_toggle_debug_panel)
 	$HUD.add_child(_tune_button)
 	_tune_button.visible = not _debug_panel.visible
+	_pause_button.visible = not _debug_panel.visible
 	_apply_hud_layout()
 
 
@@ -1285,6 +1340,7 @@ func _debug_prev_stage() -> void:
 func _toggle_debug_panel() -> void:
 	_debug_panel.visible = not _debug_panel.visible
 	_tune_button.visible = not _debug_panel.visible
+	_pause_button.visible = not _debug_panel.visible
 	_apply_hud_layout()
 	if not _debug_panel.visible:
 		var focus := get_viewport().gui_get_focus_owner()
@@ -1297,9 +1353,9 @@ func _apply_hud_layout() -> void:
 	var open := _debug_panel.visible
 	var free_right := -DebugPanel.PANEL_WIDTH if open else 0.0
 	var screen_w := get_viewport().get_visible_rect().size.x
-	# 칼로리 게이지는 맨 위 한 줄. 닫혀 있을 때는 오른쪽 TUNE 버튼 자리를 비운다
+	# 칼로리 게이지는 맨 위 한 줄. 닫혀 있을 때는 오른쪽 일시정지 버튼과 TUNE 버튼 자리를 비운다
 	_gauge.position = Vector2(20.0, 16.0)
-	_gauge.size = Vector2((screen_w - DebugPanel.PANEL_WIDTH - 32.0) if open else screen_w - 128.0, 44.0)
+	_gauge.size = Vector2((screen_w - DebugPanel.PANEL_WIDTH - 32.0) if open else screen_w - 220.0, 44.0)
 	stats_label.offset_top = 70.0
 	stats_label.offset_right = (screen_w - DebugPanel.PANEL_WIDTH - 12.0) if open else screen_w - 20.0
 	stats_label.offset_bottom = 290.0 if open else 220.0
@@ -1316,6 +1372,8 @@ func _is_pointer_over_debug_ui() -> bool:
 	var mouse := get_viewport().get_mouse_position()
 	if _bomb_button.get_global_rect().has_point(mouse):
 		return true
+	if _pause_button.visible and _pause_button.get_global_rect().has_point(mouse):
+		return true
 	if _debug_panel.visible and _debug_panel.get_global_rect().has_point(mouse):
 		return true
 	return _tune_button.visible and _tune_button.get_global_rect().has_point(mouse)
@@ -1330,6 +1388,11 @@ func _input(event: InputEvent) -> void:
 	if key != null and key.pressed and not key.echo \
 			and (key.physical_keycode == KEY_F1 or key.physical_keycode == KEY_QUOTELEFT):
 		_toggle_debug_panel()
+		get_viewport().set_input_as_handled()
+	elif key != null and key.pressed and not key.echo \
+			and (key.physical_keycode == KEY_P or key.physical_keycode == KEY_ESCAPE) \
+			and not get_viewport().gui_get_focus_owner() is LineEdit:
+		_toggle_user_pause()
 		get_viewport().set_input_as_handled()
 	elif key != null and key.pressed and not key.echo and key.physical_keycode == KEY_M \
 			and not get_viewport().gui_get_focus_owner() is LineEdit:
@@ -1396,7 +1459,7 @@ func _resolve_bullet_hits() -> void:
 		var target_id := 0
 		if hit_crate != null:
 			target_id = hit_crate.id
-			if hit_crate.hit():
+			if hit_crate.hit(bullets.damages[b]):
 				_open_crate(hit_crate)
 			else:
 				_sfx.play("crate_hit")
@@ -1597,6 +1660,10 @@ func _update_hud() -> void:
 				center_label.text = "PAUSED"
 			else:
 				center_label.text = "NOM NOM!" if _stun_timer > 0.0 else ""
+	# 웨이브 사이나 클리어 배너 중에 멈춰도 멈춘 것이 보이게 배너를 덮어쓴다
+	if _user_paused and state != State.GAME_OVER and state != State.VICTORY:
+		center_label.text = "PAUSED"
+		sub = "Tap the screen or press P to resume"
 	_banner_sub.text = sub
 
 

@@ -2,6 +2,8 @@ class_name EnemySwarm
 extends Node3D
 ## 데이터 지향 음식 몬스터 저장소. 적마다 노드를 만들지 않고 배열로 관리하며,
 ## 종류별 MultiMesh 하나로 한 번에 그린다. 삭제는 마지막 원소와 교체(swap-remove).
+## MultiMesh의 칸 수는 종류마다 필요한 만큼만 두고 모자라면 두 배로 늘린다. 매 프레임 넘기는 버퍼가
+## 실제로 그리는 수에 맞춰 작아지게 하기 위해서다 (전체 용량으로 두면 종류마다 약 290KB를 매 프레임 넘긴다).
 
 const CAPACITY := 4000
 const PUFF_CAPACITY := 512
@@ -11,6 +13,8 @@ const FLASH_TIME := 0.08
 const PUSH_SPEED := 14.0
 ## 3D 변환 12 + 색상 4
 const STRIDE := 16
+## 종류별 MultiMesh의 처음 칸 수. 모자라면 두 배씩 늘린다
+const MIN_INSTANCES := 64
 
 var count := 0
 var xs := PackedFloat32Array()
@@ -47,6 +51,10 @@ var _puff_type := PackedInt32Array()
 
 var _multimeshes: Array[MultiMesh] = []
 var _buffers: Array[PackedFloat32Array] = []
+## 종류별 MultiMesh의 지금 칸 수
+var _capacities := PackedInt32Array()
+## render()에서 적 인덱스를 종류별로 모아 두는 작업 배열 (매 프레임 새로 만들지 않게 재사용)
+var _order := PackedInt32Array()
 
 
 func _ready() -> void:
@@ -65,21 +73,21 @@ func _ready() -> void:
 	_puff_t.resize(PUFF_CAPACITY)
 	_puff_type.resize(PUFF_CAPACITY)
 
+	_order.resize(CAPACITY)
+	_capacities.resize(EnemyTypes.COUNT)
 	for t in EnemyTypes.COUNT:
 		var mm := MultiMesh.new()
 		mm.transform_format = MultiMesh.TRANSFORM_3D
 		mm.use_colors = true
 		mm.mesh = _make_mesh(t)
-		mm.instance_count = CAPACITY + PUFF_CAPACITY
 		mm.visible_instance_count = 0
 		var mmi := MultiMeshInstance3D.new()
 		mmi.name = "Render_%s" % EnemyTypes.NAMES[t]
 		mmi.multimesh = mm
 		add_child(mmi)
 		_multimeshes.append(mm)
-		var buf := PackedFloat32Array()
-		buf.resize((CAPACITY + PUFF_CAPACITY) * STRIDE)
-		_buffers.append(buf)
+		_buffers.append(PackedFloat32Array())
+		_set_capacity(t, MIN_INSTANCES)
 
 
 func _make_mesh(t: int) -> Mesh:
@@ -139,6 +147,31 @@ func _make_mesh(t: int) -> Mesh:
 func clear() -> void:
 	count = 0
 	_puff_count = 0
+	# 쓰나미 웨이브에서 늘어난 칸을 스테이지가 바뀔 때 되돌린다
+	for t in _capacities.size():
+		if _capacities[t] > MIN_INSTANCES:
+			_set_capacity(t, MIN_INSTANCES)
+
+
+## 종류 t의 MultiMesh 칸 수와 버퍼 크기를 cap으로 맞춘다. MultiMesh.buffer는 칸 수 x STRIDE와 크기가 같아야 한다.
+func _set_capacity(t: int, cap: int) -> void:
+	var mm := _multimeshes[t]
+	mm.visible_instance_count = 0
+	mm.instance_count = cap
+	var buf := PackedFloat32Array()
+	buf.resize(cap * STRIDE)
+	_buffers[t] = buf
+	_capacities[t] = cap
+
+
+## 종류 t를 n개 그릴 수 있게 칸을 두 배씩 늘린다
+func _ensure_capacity(t: int, n: int) -> void:
+	var cap := _capacities[t]
+	if n <= cap:
+		return
+	while cap < n:
+		cap *= 2
+	_set_capacity(t, mini(cap, CAPACITY + PUFF_CAPACITY))
 
 
 func spawn(t: int, x: float, z: float, hp_mult := 1.0) -> void:
@@ -244,15 +277,34 @@ func advance(delta: float, speed_mult := 1.0) -> void:
 
 
 func render(time: float) -> void:
+	# 적 인덱스를 종류별로 한 번만 나눈다 (계수 정렬). 종류마다 전체 적을 다시 훑지 않게 하기 위해서다
+	var starts := PackedInt32Array()
+	starts.resize(EnemyTypes.COUNT + 1)
+	starts.fill(0)
+	for e in count:
+		starts[types[e] + 1] += 1
 	for t in EnemyTypes.COUNT:
+		starts[t + 1] += starts[t]
+	var cursor := starts.duplicate()
+	for e in count:
+		var t := types[e]
+		_order[cursor[t]] = e
+		cursor[t] += 1
+	var puffs := PackedInt32Array()
+	puffs.resize(EnemyTypes.COUNT)
+	puffs.fill(0)
+	for p in _puff_count:
+		puffs[_puff_type[p]] += 1
+
+	for t in EnemyTypes.COUNT:
+		_ensure_capacity(t, starts[t + 1] - starts[t] + puffs[t])
 		var buf: PackedFloat32Array = _buffers[t]
 		var base_col: Color = EnemyTypes.COLOR[t]
 		var puff_col := base_col.lerp(Color.WHITE, 0.6)
 		var y0: float = EnemyTypes.HEIGHT[t]
 		var n := 0
-		for e in count:
-			if types[e] != t:
-				continue
+		for i in range(starts[t], starts[t + 1]):
+			var e := _order[i]
 			var s := 1.0
 			var col := base_col
 			if flashes[e] > 0.0:
