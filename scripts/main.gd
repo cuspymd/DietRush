@@ -515,9 +515,11 @@ func _spawn_pattern(pattern: String) -> int:
 			var x := _rng.randf_range(-half + 0.9, half - 0.9)
 			var z := z0
 			for i in length:
-				enemies.spawn(_pick_type(), x + _rng.randf_range(-0.3, 0.3), z, hpm)
+				var t := _pick_type()
+				enemies.spawn(t, x + _rng.randf_range(-0.3, 0.3), z, hpm)
 				z -= _rng.randf_range(0.7, 1.2)
-			n = length
+				# 섞여 나온 튼튼한 적(피자, 감자튀김)은 여러 마리분으로 센다
+				n += int(EnemyTypes.QUOTA[t])
 		"donut_pack":
 			var cnt := _rng.randi_range(4, 6)
 			var cx := _rng.randf_range(-half + 1.0, half - 1.0)
@@ -546,8 +548,9 @@ func _spawn_pattern(pattern: String) -> int:
 			var cx := _rng.randf_range(-half + 0.8, half - 0.8)
 			for i in cnt:
 				var x := clampf(cx + _rng.randf_range(-0.9, 0.9), -half + 0.4, half - 0.4)
-				enemies.spawn(_pick_type(), x, z0 - _rng.randf_range(0.0, 1.5), hpm)
-			n = cnt
+				var t := _pick_type()
+				enemies.spawn(t, x, z0 - _rng.randf_range(0.0, 1.5), hpm)
+				n += int(EnemyTypes.QUOTA[t])
 	return n
 
 
