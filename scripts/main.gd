@@ -94,6 +94,8 @@ var _drones: SideDrones
 var _sfx: Sfx
 ## 이번 스테이지에 쓴 등장 차례 수. 보조 무기 차례와 메인 무기 차례가 번갈아 온다
 var _crates_spawned := 0
+## 이번 스테이지에서 부순 샐러드 수 (스테이지 규칙 first_weapon)
+var _salads_opened := 0
 ## 시간 차를 두고 나올 건강 몬스터 (종류, X좌표, 남은 시간)
 var _late_crates: Array[Vector3] = []
 ## 건강 몬스터를 먹어 내려간 칼로리 합 (밸런스 측정용)
@@ -166,6 +168,9 @@ var _crumb_kcal := 0.0
 @onready var camera: Camera3D = $Camera3D
 @onready var stats_label: Label = $HUD/Stats
 @onready var center_label: Label = $HUD/Center
+@onready var _ground: MeshInstance3D = $Ground
+@onready var _world_env: WorldEnvironment = $WorldEnvironment
+@onready var _sun: DirectionalLight3D = $Sun
 
 
 func _ready() -> void:
@@ -230,7 +235,7 @@ func _process(frame_delta: float) -> void:
 		_steer_homing(delta)
 		enemies.split_hp_mult = tuning.enemy_hp_mult
 		bullets.advance(delta, tuning.spawn_z - 3.0, tuning.field_width * 0.5 + 1.0, tuning.defense_z + 3.0)
-		enemies.bounce_speed = tuning.donut_bounce_speed
+		enemies.bounce_speed = tuning.donut_bounce_speed * float(_rule("bounce_mult", 1.0))
 		enemies.advance(delta, _speed_mult())
 		_update_crates(delta)
 		_update_pickups(delta)
@@ -326,6 +331,7 @@ func _begin_stage(index: int) -> void:
 	rush_left = 0.0
 	_knife_timer = 0.0
 	_crates_spawned = 0
+	_salads_opened = 0
 	healed_total = 0
 	_blasts.clear()
 	_apply_knife_level()
@@ -352,6 +358,8 @@ func _begin_stage(index: int) -> void:
 	_horde_debt = 0.0
 	player.position.x = 0.0
 	_reset_crates()
+	enemies.set_type_speeds(_rule("type_speed", {}))
+	_apply_theme()
 	_gauge.set_value(0, tuning.base_hp, true)
 	# 시작 배너를 띄운 뒤 첫 웨이브로 넘어간다
 	wave_index = -1
@@ -362,9 +370,27 @@ func _begin_stage(index: int) -> void:
 	if _crate_now:
 		for kind in SupplyCrate.COUNT:
 			_spawn_crate(kind, (float(kind) - 1.5) * 2.6, -12.0)
-	if _choice_now:
+	if _choice_now or _rule("start_choice", false):
 		_drop_weapon_choice(0.0, -14.0)
 	_spawn_burst(_stress)
+
+
+## 스테이지 규칙 값 (stage_table.gd의 rule). 이 스테이지에 그 규칙이 없으면 fallback
+func _rule(key: String, fallback: Variant) -> Variant:
+	return (_stage.get("rule", {}) as Dictionary).get(key, fallback)
+
+
+## 스테이지마다 바닥색, 배경색, 환경광, 해 밝기를 바꾼다 (stage_table.gd의 theme)
+func _apply_theme() -> void:
+	var plane := _ground.mesh as PrimitiveMesh
+	var mat: StandardMaterial3D = plane.material as StandardMaterial3D if plane != null else null
+	if mat != null:
+		mat.albedo_color = StageTable.theme_value(_stage, "ground")
+	var env := _world_env.environment
+	env.background_color = StageTable.theme_value(_stage, "background")
+	env.ambient_light_color = StageTable.theme_value(_stage, "ambient")
+	env.ambient_light_energy = StageTable.theme_value(_stage, "ambient_energy")
+	_sun.light_energy = StageTable.theme_value(_stage, "sun")
 
 
 func _wave_count() -> int:
@@ -419,7 +445,7 @@ func _update_wave_state(delta: float) -> void:
 			if to_spawn == 0 and enemies.count == 0:
 				if wave_index + 1 < _wave_count():
 					state = State.WAVE_BREAK
-					_break_timer = tuning.wave_break
+					_break_timer = float(_rule("wave_break", tuning.wave_break))
 				elif stage_index + 1 < StageTable.COUNT:
 					_clear_stage()
 					state = State.STAGE_CLEAR
@@ -852,7 +878,8 @@ func _spawn_crate_turn() -> void:
 		kinds = _sub_crates()
 	if kinds.is_empty():
 		kinds = [SupplyCrate.SALAD]
-	elif kinds.size() > 1 and _rng.randf() < 0.5:
+	elif kinds.size() > 1 and not _rule("knife_first", false) and _rng.randf() < 0.5:
+		# knife_first 규칙이 있으면 브로콜리(칼)가 늘 먼저 나온다
 		kinds.reverse()
 	var limit := tuning.field_width * 0.5 - 0.8
 	var side := 1.0 if _rng.randf() < 0.5 else -1.0
@@ -940,7 +967,13 @@ func _open_crate(crate: SupplyCrate) -> void:
 		SupplyCrate.CARROT:
 			_drop_item(Pickup.HOMING, x, z)
 		_:
-			_drop_weapon_choice(x, z)
+			_salads_opened += 1
+			var first: String = _rule("first_weapon", "")
+			if _salads_opened == 1 and Weapons.NAMES.has(first):
+				# 스테이지 규칙: 첫 샐러드는 고르기 대신 정해진 무기 하나만 준다
+				_drop_item(Pickup.WEAPON, x, z, Weapons.NAMES.find(first))
+			else:
+				_drop_weapon_choice(x, z)
 
 
 # --- 떨어지는 아이템 ----------------------------------------------------------
@@ -1655,6 +1688,9 @@ func _update_hud() -> void:
 				sub = "%s\n%d waves" % [_stage.note, _wave_count()]
 				if _stage.boss:
 					sub += "  -  Boss: coming soon"
+				var rule_text: String = _rule("text", "")
+				if rule_text != "":
+					sub += "\n" + rule_text
 			else:
 				center_label.text = "WAVE %d / %d" % [wave_index + 2, _wave_count()]
 				var next_speed := _wave_speed_mult(wave_index + 1)

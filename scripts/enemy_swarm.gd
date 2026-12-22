@@ -38,6 +38,8 @@ var _next_id := 1
 var half_width := 4.6
 ## 튕기는 적의 좌우 속도 (m/s, main.gd가 설정). 스폰할 때 ±30% 안에서 고르고 방향도 무작위다
 var bounce_speed := 4.0
+## 종류별 전진 속도 배율 (스테이지 규칙, set_type_speeds). 인덱스는 EnemyTypes 종류 ID
+var type_speed := PackedFloat32Array()
 ## 갈라진 적의 HP 배율 (main.gd가 설정)
 var split_hp_mult := 1.0
 var _time := 0.0
@@ -58,6 +60,8 @@ var _order := PackedInt32Array()
 
 
 func _ready() -> void:
+	type_speed.resize(EnemyTypes.COUNT)
+	type_speed.fill(1.0)
 	xs.resize(CAPACITY)
 	zs.resize(CAPACITY)
 	hps.resize(CAPACITY)
@@ -193,6 +197,14 @@ func spawn(t: int, x: float, z: float, hp_mult := 1.0) -> void:
 	count += 1
 
 
+## 종류별 전진 속도 배율을 정한다 (적 이름 -> 배율). 사전에 없는 종류는 1.0
+func set_type_speeds(mults: Dictionary) -> void:
+	type_speed.resize(EnemyTypes.COUNT)
+	type_speed.fill(1.0)
+	for kind: String in mults:
+		type_speed[EnemyTypes.BY_NAME[kind]] = float(mults[kind])
+
+
 ## 피해를 주고 처치되었으면 true
 func damage(e: int, amount: float) -> bool:
 	hps[e] -= amount
@@ -255,7 +267,7 @@ func advance(delta: float, speed_mult := 1.0) -> void:
 			if flashes[e] > 0.0:
 				flashes[e] -= delta
 			continue
-		zs[e] += EnemyTypes.MOVE_SPEED[t] * speed_mult * delta
+		zs[e] += EnemyTypes.MOVE_SPEED[t] * type_speed[t] * speed_mult * delta
 		if EnemyTypes.BOUNCES[t]:
 			xs[e] += vxs[e] * delta
 			if absf(xs[e]) > half_width:

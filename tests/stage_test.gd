@@ -226,6 +226,76 @@ func _run() -> void:
 	main._hotdog_queue = 0
 	main._begin_stage(0)
 
+	print("[stage rules and themes]")
+	var table_ok := true
+	for si in StageTable.COUNT:
+		var st: Dictionary = StageTable.get_stage(si)
+		for rk: String in st.get("rule", {}):
+			if not StageTable.RULES.has(rk):
+				table_ok = false
+		for kn: String in (st.get("rule", {}) as Dictionary).get("type_speed", {}):
+			if not EnemyTypes.BY_NAME.has(kn):
+				table_ok = false
+		for tk: String in st.get("theme", {}):
+			if not StageTable.DEFAULT_THEME.has(tk):
+				table_ok = false
+	_check(table_ok, "stage rules and themes only use known names")
+	# 2스테이지: 첫 샐러드는 LASER 하나만, 두 번째부터는 다시 고르기
+	main._begin_stage(1)
+	main._clear_pickups()
+	main._spawn_crate(SupplyCrate.SALAD, 0.0, -20.0)
+	main._open_crate(main._crates[-1])
+	_check(main._pickups.size() == 1 and main._pickups[0].weapon == Weapons.LASER, "stage 2: the first salad gives LASER only")
+	main._clear_pickups()
+	main._spawn_crate(SupplyCrate.SALAD, 0.0, -20.0)
+	main._open_crate(main._crates[-1])
+	_check(main._pickups.size() == 2, "stage 2: later salads are a choice again")
+	main._clear_pickups()
+	# 3스테이지: 도넛이 1.3배 빠르게 튕긴다
+	main._begin_stage(2)
+	await process_frame
+	_check(is_equal_approx(main.enemies.bounce_speed, tuning.donut_bounce_speed * 1.3), "stage 3: donuts bounce 1.3x faster")
+	main._begin_stage(0)
+	await process_frame
+	_check(is_equal_approx(main.enemies.bounce_speed, tuning.donut_bounce_speed), "stage 1: donuts bounce at the tuned speed")
+	# 4스테이지: 보조 무기 차례에 브로콜리가 늘 먼저 나온다
+	main._begin_stage(3)
+	var broccoli_first := true
+	for trial in 12:
+		main._reset_crates()
+		main._crates_spawned = 0
+		main._spawn_crate_turn()
+		broccoli_first = broccoli_first and main._crates.size() == 1 and main._crates[0].kind == SupplyCrate.BROCCOLI
+	_check(broccoli_first, "stage 4: broccoli (knife) always comes first")
+	main._reset_crates()
+	# 6스테이지: 팝콘 알만 1.3배 빠르다
+	main._begin_stage(5)
+	_check(is_equal_approx(main.enemies.type_speed[EnemyTypes.KERNEL], 1.3) and is_equal_approx(main.enemies.type_speed[EnemyTypes.JELLY], 1.0), "stage 6: kernels move 1.3x faster")
+	main._begin_stage(0)
+	var all_one := true
+	for t in EnemyTypes.COUNT:
+		all_one = all_one and is_equal_approx(main.enemies.type_speed[t], 1.0)
+	_check(all_one, "stage 1: every type keeps its base speed")
+	# 9스테이지: 웨이브 사이 휴식이 1.5초
+	main._begin_stage(8)
+	main._break_timer = 0.0
+	await process_frame
+	await _finish_wave(main)
+	_check(main.state == main.State.WAVE_BREAK and main._break_timer <= 1.5 and main._break_timer > 1.0, "stage 9: waves have a 1.5 s break (%.2f)" % main._break_timer)
+	# 10스테이지: 시작하자마자 무기 고르기
+	main._begin_stage(9)
+	_check(main._pickups.size() == 2 and main._pickups[0].group != 0 and main._pickups[0].group == main._pickups[1].group, "stage 10: a weapon choice falls at the start")
+	main._clear_pickups()
+	main._update_hud()
+	_check(main._banner_sub.text.contains("Rule:"), "the start banner shows the stage rule")
+	# 스테이지마다 분위기가 바뀐다 (7스테이지는 어두운 밤)
+	main._begin_stage(6)
+	var env: Environment = main._world_env.environment
+	_check(is_equal_approx(env.ambient_light_energy, 0.45) and is_equal_approx(main._sun.light_energy, 0.45), "stage 7 is a dark night")
+	main._begin_stage(0)
+	var ground_mat := (main._ground.mesh as PrimitiveMesh).material as StandardMaterial3D
+	_check(ground_mat.albedo_color.is_equal_approx(StageTable.DEFAULT_THEME.ground) and is_equal_approx(env.ambient_light_energy, 0.7), "stage 1 keeps the default look")
+
 	print("[hot dog pace]")
 	main._begin_stage(0)
 	var gaps := []
