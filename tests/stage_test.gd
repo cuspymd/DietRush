@@ -501,6 +501,22 @@ func _run() -> void:
 		main.enemies.clear()
 		var made: int = main._spawn_pattern(pn)
 		_check(made > 0 and main.enemies.count > 0, "pattern %s spawns enemies (%d)" % [pn, main.enemies.count])
+	# 종대와 무리에 섞여 나온 튼튼한 적도 웨이브 몫을 여러 마리분으로 센다 (4스테이지 감자튀김, 10스테이지 피자)
+	var quota_ok := true
+	for si in [3, 9]:
+		main._begin_stage(si)
+		for pn: String in ["column", "cluster"]:
+			for k in 20:
+				main.enemies.clear()
+				var counted: int = main._spawn_pattern(pn)
+				var expected := 0
+				for e in main.enemies.count:
+					expected += int(EnemyTypes.QUOTA[main.enemies.types[e]])
+				if counted != expected:
+					quota_ok = false
+	_check(quota_ok, "column and cluster count mixed-in fries and pizzas by their quota")
+	main.enemies.clear()
+	main._begin_stage(0)
 	var has_type := func(t: int) -> bool:
 		for e in main.enemies.count:
 			if main.enemies.types[e] == t:
